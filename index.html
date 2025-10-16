@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>QuickRates — Конвертер валют и крипто</title>
+  <meta name="description" content="Быстрый конвертер валют и криптовалют. Без регистрации. Работает в браузере."/>
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --text:#e6eef6; --muted:#99a0b0; --accent:#1f6feb;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
+    .wrap{max-width:960px;margin:28px auto;padding:16px}
+    header{display:flex;align-items:center;gap:12px}
+    header img{width:56px;height:56px;border-radius:10px;object-fit:cover}
+    h1{margin:0;font-size:20px}
+    p.lead{margin:4px 0 0;color:var(--muted);font-size:13px}
+
+    .grid{display:grid;grid-template-columns:1fr 360px;gap:16px;margin-top:18px}
+    .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 30px rgba(0,0,0,.6)}
+    .box{padding:10px}
+
+    label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+    input[type=number], select{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:var(--text);margin-bottom:10px}
+    button{background:var(--accent);color:white;border:none;padding:10px 14px;border-radius:8px;cursor:pointer;font-weight:600}
+    button:disabled{opacity:.6;cursor:default}
+
+    #result{margin-top:10px;font-size:18px}
+    .small{font-size:13px;color:var(--muted)}
+    .crypto-row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px dashed rgba(255,255,255,0.03)}
+    footer{margin-top:18px;color:var(--muted);font-size:13px;text-align:center}
+
+    @media (max-width:900px){
+      .grid{grid-template-columns:1fr; padding-bottom:18px}
+      .card{margin-bottom:12px}
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <img src="https://via.placeholder.com/96x96.png?text=QR" alt="logo">
+      <div>
+        <h1>QuickRates</h1>
+        <p class="lead">Конвертер валют и криптовалют — быстро, бесплатно, без регистрации.</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- LEFT: main converter -->
+      <div class="card">
+        <div class="box">
+          <label>Сумма</label>
+          <input id="amount" type="number" value="1" min="0" step="any" />
+          <div style="display:flex;gap:10px">
+            <div style="flex:1">
+              <label>Из</label>
+              <select id="from" aria-label="from-currency">
+                <!-- common list; можешь расширить -->
+                <option value="USD">USD</option>
+                <option value="EUR" selected>EUR</option>
+                <option value="GBP">GBP</option>
+                <option value="UAH">UAH</option>
+                <option value="RUB">RUB</option>
+                <option value="JPY">JPY</option>
+              </select>
+            </div>
+            <div style="width:120px">
+              <label>В</label>
+              <select id="to" aria-label="to-currency">
+                <option value="EUR">EUR</option>
+                <option value="USD">USD</option>
+                <option value="GBP">GBP</option>
+                <option value="UAH">UAH</option>
+                <option value="RUB">RUB</option>
+                <option value="JPY">JPY</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:10px;margin-top:8px">
+            <button id="btnConvert">Конвертировать</button>
+            <button id="btnSwap" title="Поменять местами">⇄ Swap</button>
+            <button id="btnClear" title="Очистить">Очистить</button>
+          </div>
+
+          <div id="result" class="small">Введите сумму и нажмите «Конвертировать»</div>
+
+          <div style="margin-top:12px" class="small">
+            <div>Источник курсов: exchangerate.host (первичный) и open.er-api (резерв)</div>
+            <div id="lastUpdate" style="margin-top:6px;color:var(--muted)"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: crypto panel -->
+      <div class="card">
+        <div class="box">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong>Курсы крипто</strong>
+            <span class="small">обновление каждые 60 сек</span>
+          </div>
+
+          <div id="cryptoList" style="margin-top:8px">
+            <!-- rows injected by JS -->
+            <div class="small" style="padding:8px 0;color:var(--muted)">Загрузка...</div>
+          </div>
+
+          <div style="margin-top:10px;display:flex;gap:8px">
+            <button id="refreshCrypto">Обновить</button>
+            <a id="donate" class="small" href="https://ko-fi.com/yourname" target="_blank" style="margin-left:auto;color:#8ec1ff">Поддержать • Ko-fi</a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <div>Быстрый MVP. Размести на Netlify для работы online: https://app.netlify.com/drop</div>
+    </footer>
+  </div>
+
+<script>
+/*
+  QuickRates — client-side converter.
+  Primary API: https://api.exchangerate.host/convert
+  Fallback: https://open.er-api.com/v6/latest/{base}
+  Crypto: CoinGecko simple price API
+*/
+
+// helpers
+const $ = id => document.getElementById(id);
+const setText = (id, t) => { const e=$(id); if(e) e.textContent=t; };
+
+// UI elements
+const btnConvert = $('btnConvert');
+const btnSwap = $('btnSwap');
+const btnClear = $('btnClear');
+const amountEl = $('amount');
+const fromEl = $('from');
+const toEl = $('to');
+const resultEl = $('result');
+const lastUpdateEl = $('lastUpdate');
+const cryptoListEl = $('cryptoList');
+const refreshCryptoBtn = $('refreshCrypto');
+
+let lastRatesTime = null;
+
+// Convert via exchangerate.host with fallback
+async function convert() {
+  const amount = parseFloat(amountEl.value || '0');
+  const from = fromEl.value;
+  const to = toEl.value;
+
+  if (!amount || amount <= 0) {
+    resultEl.textContent = 'Введите корректную сумму (>0).';
+    return;
+  }
+  resultEl.textContent = 'Считаем...';
+  btnConvert.disabled = true;
+
+  // Primary API
+  try {
+    const url = `https://api.exchangerate.host/convert?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&amount=${encodeURIComponent(amount)}`;
+    const res = await fetch(url, {cache: 'no-cache'});
+    const data = await res.json();
+
+    if (data && typeof data.result !== 'undefined') {
+      const converted = Number(data.result);
+      resultEl.innerHTML = `<strong>${amount} ${from} = ${converted.toFixed(4)} ${to}</strong> <div class="small">Курс: ${Number(data.info.rate).toFixed(6)}</div>`;
+      lastRatesTime = new Date();
+      lastUpdateEl.textContent = `Обновлено: ${lastRatesTime.toLocaleString()}`;
+      btnConvert.disabled = false;
+      return;
+    } else {
+      throw new Error('No result in exchangerate.host');
+    }
+  } catch (err) {
+    console.warn('Primary API failed:', err);
+    // try fallback: open.er-api.com/latest/{base} -> has rates object
+    try {
+      const fb = `https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`;
+      const r2 = await fetch(fb, {cache:'no-cache'});
+      const jd = await r2.json();
+      if (jd && jd.rates && jd.rates[to]) {
+        const rate = Number(jd.rates[to]);
+        const converted = amount * rate;
+        resultEl.innerHTML = `<strong>${amount} ${from} = ${converted.toFixed(4)} ${to}</strong> <div class="small">Курс (fallback): ${rate.toFixed(6)}</div>`;
+        lastRatesTime = new Date();
+        lastUpdateEl.textContent = `Обновлено: ${lastRatesTime.toLocaleString()}`;
+        btnConvert.disabled = false;
+        return;
+      } else {
+        throw new Error('Fallback no rate');
+      }
+    } catch (err2) {
+      console.error('Fallback failed:', err2);
+      resultEl.textContent = 'Ошибка при получении данных. Попробуйте обновить страницу.';
+      btnConvert.disabled = false;
+      return;
+    }
+  }
+}
+
+// Crypto prices via CoinGecko
+async function loadCrypto() {
+  cryptoListEl.innerHTML = '<div class="small" style="color:var(--muted)">Загрузка...</div>';
+  const coins = ['bitcoin','ethereum','ripple','litecoin']; // можно расширить
+  const vs = ['usd','eur'];
+  const url = `https://api.coingecko.com/api/v3/simple/price?ids=${coins.join(',')}&vs_currencies=${vs.join(',')}&include_24hr_change=true`;
+  try {
+    const res = await fetch(url, {cache:'no-cache'});
+    const data = await res.json();
+    // build rows
+    cryptoListEl.innerHTML = '';
+    coins.forEach(id => {
+      if (!data[id]) return;
+      const usd = data[id].usd;
+      const eur = data[id].eur;
+      const change = data[id].usd_24h_change ?? 0;
+      const name = id[0].toUpperCase() + id.slice(1);
+      const row = document.createElement('div');
+      row.className = 'crypto-row';
+      row.innerHTML = `<div style="font-weight:600">${name}</div>
+                       <div style="text-align:right">
+                         <div>${usd ? usd.toLocaleString() + ' $' : '-'}</div>
+                         <div class="small">${eur ? eur.toLocaleString() + ' €' : ''}</div>
+                         <div class="small" style="color:${change>=0? '#7efc8a':'#ff8b8b'}">${change ? change.toFixed(2)+'% (24h)' : ''}</div>
+                       </div>`;
+      cryptoListEl.appendChild(row);
+    });
+    lastUpdateEl.textContent = `Крипто обновлено: ${new Date().toLocaleTimeString()}`;
+  } catch (err) {
+    cryptoListEl.innerHTML = '<div class="small" style="color:var(--muted)">Не удалось загрузить курсы крипто.</div>';
+    console.warn('crypto load failed', err);
+  }
+}
+
+// UI events
+btnConvert.addEventListener('click', convert);
+btnSwap.addEventListener('click', () => {
+  const a = fromEl.value; fromEl.value = toEl.value; toEl.value = a;
+});
+btnClear.addEventListener('click', () => { amountEl.value=''; resultEl.textContent=''; });
+refreshCryptoBtn.addEventListener('click', loadCrypto);
+
+// auto-refresh crypto every 60s
+loadCrypto();
+setInterval(loadCrypto, 60000);
+
+// quick hotkeys: Enter to convert
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    convert();
+  }
+});
+
+// friendly message if API blocked due to CORS or offline
+window.addEventListener('offline', () => {
+  resultEl.textContent = 'Вы в офлайне — подключитесь к интернету.';
+});
+</script>
+</body>
+</html>
